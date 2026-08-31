@@ -1,0 +1,28 @@
+name: ci 
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.0
+      
+
+      - name: Setup Java JDK
+        uses: actions/setup-java@v6.0.0
+        with:
+          distribution: temurin
+          java-version: 25
+
+      - name: Run Tests
+        run: ./mvnw test
+  
+      - name: Build Application
+        run: ./mvnw clean package -DskipTests
