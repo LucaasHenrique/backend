@@ -8,7 +8,7 @@ on:
     branches: [main]
 
 jobs:
-  deploy: 
+  deploy-build-docker-image: 
     if: ${{ github.event.workflow_run.conclusion == 'success'}}
     runs-on: ubuntu-latest
 
@@ -16,4 +16,68 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7.0.0
 
-      - name: Build imagem docker
+      - name: "Configure AWS Credentials"
+        uses: aws-actions/configure-aws-credentials@v6.2.1
+        with:
+          role-to-assume: arn:aws:iam::668723996924:role/GitHubActionsRepoApp
+          aws-region: us-east-1
+
+      - name: Login to Amazon ECR
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and Push Docker Image
+        env:
+          REGISTRY: 668723996924.dkr.ecr.us-east-1.amazonaws.com
+          IMAGE_NAME: deefy_app
+          IMAGE_TAG: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          docker build -t $REGISTRY/$IMAGE_NAME:$IMAGE_TAG .
+          docker push $REGISTRY/$IMAGE_NAME:$IMAGE_TAG
+
+  pull-on-ec2-instances:
+    runs-on: ubuntu-latest
+    needs: deploy-build-docker-image
+    steps:
+    - name: Send command to EC2
+      run: |
+        aws ssm send-command \
+          --instance-ids "i-xxxxxxxxxxxxxxxxx" \
+          --document-name "AWS-RunShellScript" \
+          --parameters 'commands=["docker --version"]'
+
+    - name: Pull Docker image on EC2s
+      env:
+        INSTANCE_1: ${{ secrets.EC2_INSTANCE_1 }}
+        INSTANCE_2: ${{ secrets.EC2_INSTANCE_2 }}
+        INSTANCE_3: ${{ secrets.EC2_INSTANCE_3 }}
+        ECR_REGISTRY: 668723996924.dkr.ecr.us-east-1.amazonaws.com
+        IMAGE_NAME: deefy_app
+        IMAGE_TAG: ${{ github.event.workflow_run.head_sha }}
+      run: |
+        for INSTANCE_ID in "$INSTANCE_1" "$INSTANCE_2" "$INSTANCE_3"; do
+          echo "Enviando comando para $INSTANCE_ID..."
+            
+          COMMAND_ID=$(aws ssm send-command \
+              --instance-ids "$INSTANCE_ID" \
+              --document-name "AWS-RunShellScript" \
+              --parameters "commands=[
+                \"aws ecr get-login-password --region us-east-1 | docker login --username AWS --password-stdin $ECR_REGISTRY\",
+                \"docker pull $ECR_REGISTRY/$IMAGE_NAME:$IMAGE_TAG\"
+              ]" \
+              --query "Command.CommandId" \
+              --output text)
+
+          echo "Command ID: $COMMAND_ID"
+
+          aws ssm wait command-executed \
+              --command-id "$COMMAND_ID" \
+              --instance-id "$INSTANCE_ID"
+
+          aws ssm get-command-invocation \
+              --command-id "$COMMAND_ID" \
+              --instance-id "$INSTANCE_ID"
+          done
+
+    - name: Get credentials from secrets manager
+      run: |
+
