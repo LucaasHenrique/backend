@@ -1,10 +1,10 @@
 FROM maven:3.9.11-eclipse-temurin-21 AS build
 WORKDIR /app
 
-COPY backend/pom.xml backend/pom.xml
-COPY backend/src backend/src
+COPY pom.xml pom.xml
+COPY src src
 
-RUN mvn -f backend/pom.xml clean package -DskipTests
+RUN mvn -f pom.xml clean package -DskipTests
 
 FROM eclipse-temurin:21-jre
 WORKDIR /app
@@ -20,8 +20,7 @@ RUN apt-get update \
     && mkdir -p /app/secrets \
     && rm -rf /var/lib/apt/lists/*
 
-COPY --from=build /app/backend/target/*.jar app.jar
-COPY tools tools
+COPY --from=build /app/target/*.jar app.jar
 
 ENV DEEFY_IMPORT_APP_DIR=/app
 
